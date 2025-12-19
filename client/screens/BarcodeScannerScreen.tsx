@@ -1,8 +1,7 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { View, StyleSheet, Pressable, Platform, Linking } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNavigation, useRoute } from "@react-navigation/native";
-import { CameraView, useCameraPermissions, BarcodeScanningResult } from "expo-camera";
 import { Feather } from "@expo/vector-icons";
 import { ThemedText } from "@/components/ThemedText";
 import { ThemedView } from "@/components/ThemedView";
@@ -10,25 +9,70 @@ import { Button } from "@/components/Button";
 import { useTheme } from "@/hooks/useTheme";
 import { Spacing, BorderRadius } from "@/constants/theme";
 
+// Dynamically import camera only on native platforms
+const getCameraImports = () => {
+  if (Platform.OS === "web") return null;
+  try {
+    const expoCamera = require("expo-camera");
+    return {
+      CameraView: expoCamera.CameraView,
+      useCameraPermissions: expoCamera.useCameraPermissions,
+    };
+  } catch (e) {
+    return null;
+  }
+};
+
 export default function BarcodeScannerScreen() {
   const { theme } = useTheme();
   const navigation = useNavigation<any>();
   const route = useRoute();
   const insets = useSafeAreaInsets();
 
-  const [permission, requestPermission] = useCameraPermissions();
+  const cameraImports = useMemo(() => getCameraImports(), []);
+  const [permission, setPermission] = useState<any>(null);
+  const [permissionLoaded, setPermissionLoaded] = useState(false);
   const [scanned, setScanned] = useState(false);
   const [flashOn, setFlashOn] = useState(false);
 
   const onScan = route.params as { onScan?: (barcode: string) => void } | undefined;
 
+  // Load permissions on native platforms only
+  useEffect(() => {
+    if (Platform.OS === "web" || !cameraImports) {
+      setPermissionLoaded(true);
+      return;
+    }
+
+    const loadPermissions = async () => {
+      try {
+        const [perm, req] = cameraImports.useCameraPermissions();
+        setPermission({ permission: perm, request: req });
+      } catch (error) {
+        console.error("Failed to load camera permissions:", error);
+      }
+      setPermissionLoaded(true);
+    };
+
+    loadPermissions();
+  }, [cameraImports]);
+
+  const requestPermission = async () => {
+    if (Platform.OS === "web" || !cameraImports || !permission) return;
+    try {
+      const result = await permission.request();
+      setPermission({ ...permission, permission: result });
+    } catch (error) {
+      console.error("Failed to request camera permission:", error);
+    }
+  };
+
   const handleBarCodeScanned = useCallback(
-    (result: BarcodeScanningResult) => {
+    (result: any) => {
       if (scanned) return;
       setScanned(true);
 
       const barcode = result.data;
-      
       if (onScan?.onScan) {
         onScan.onScan(barcode);
       }
@@ -52,7 +96,52 @@ export default function BarcodeScannerScreen() {
     }
   };
 
-  if (!permission) {
+  // Web platform - not supported
+  if (Platform.OS === "web") {
+    return (
+      <ThemedView style={styles.container}>
+        <View style={styles.permissionContainer}>
+          <View style={[styles.iconCircle, { backgroundColor: theme.infoLight }]}>
+            <Feather name="smartphone" size={48} color={theme.info} />
+          </View>
+          <ThemedText type="h3" style={styles.permissionTitle}>
+            Use Expo Go
+          </ThemedText>
+          <ThemedText style={[styles.permissionText, { color: theme.textSecondary }]}>
+            Barcode scanning works best on your mobile device. Open this app in Expo Go to scan barcodes.
+          </ThemedText>
+          <Button onPress={() => navigation.goBack()} style={styles.permissionButton}>
+            Go Back
+          </Button>
+        </View>
+      </ThemedView>
+    );
+  }
+
+  // Camera not available
+  if (!cameraImports) {
+    return (
+      <ThemedView style={styles.container}>
+        <View style={styles.permissionContainer}>
+          <View style={[styles.iconCircle, { backgroundColor: theme.errorLight }]}>
+            <Feather name="alert-circle" size={48} color={theme.error} />
+          </View>
+          <ThemedText type="h3" style={styles.permissionTitle}>
+            Camera Not Available
+          </ThemedText>
+          <ThemedText style={[styles.permissionText, { color: theme.textSecondary }]}>
+            Barcode scanning is not available on this device.
+          </ThemedText>
+          <Button onPress={() => navigation.goBack()} style={styles.permissionButton}>
+            Go Back
+          </Button>
+        </View>
+      </ThemedView>
+    );
+  }
+
+  // Still loading permissions
+  if (!permissionLoaded || !permission) {
     return (
       <ThemedView style={styles.container}>
         <View style={styles.loadingContainer}>
@@ -62,8 +151,11 @@ export default function BarcodeScannerScreen() {
     );
   }
 
-  if (!permission.granted) {
-    if (permission.status === "denied" && !permission.canAskAgain) {
+  const perm = permission.permission;
+
+  // No permission granted
+  if (!perm || !perm.granted) {
+    if (perm?.status === "denied" && !perm?.canAskAgain) {
       return (
         <ThemedView style={styles.container}>
           <View style={styles.permissionContainer}>
@@ -106,26 +198,8 @@ export default function BarcodeScannerScreen() {
     );
   }
 
-  if (Platform.OS === "web") {
-    return (
-      <ThemedView style={styles.container}>
-        <View style={styles.permissionContainer}>
-          <View style={[styles.iconCircle, { backgroundColor: theme.infoLight }]}>
-            <Feather name="smartphone" size={48} color={theme.info} />
-          </View>
-          <ThemedText type="h3" style={styles.permissionTitle}>
-            Use Expo Go
-          </ThemedText>
-          <ThemedText style={[styles.permissionText, { color: theme.textSecondary }]}>
-            Barcode scanning works best on your mobile device. Open this app in Expo Go to scan barcodes.
-          </ThemedText>
-          <Button onPress={() => navigation.goBack()} style={styles.permissionButton}>
-            Go Back
-          </Button>
-        </View>
-      </ThemedView>
-    );
-  }
+  // Render camera view
+  const CameraView = cameraImports.CameraView;
 
   return (
     <View style={styles.cameraContainer}>

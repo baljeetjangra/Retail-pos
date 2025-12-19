@@ -40,13 +40,7 @@
           }
         }
       ],
-      "expo-web-browser",
-      [
-        "expo-camera",
-        {
-          "cameraPermission": "Allow RetailPOS to access your camera for barcode scanning"
-        }
-      ]
+      "expo-web-browser"
     ],
     "experiments": {
       "reactCompiler": true
